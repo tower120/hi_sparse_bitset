@@ -146,6 +146,21 @@ where
     fn count(self) -> usize {
         self.bit_block_iter.len()
     }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let mut acc = Some(init);
+        let _ = self.traverse(|i| -> ControlFlow<()> {
+            if let Some(v) = acc.take() {
+                acc = Some(f(v, i));
+            }
+            ControlFlow::Continue(())
+        });
+        acc.unwrap()
+    }
 }
 
 /// [BitQueue] for array of [Primitive]s.
@@ -345,5 +360,190 @@ where
                 .len();
         }
         sum
+    }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let mut acc = Some(init);
+        let _ = self.traverse(|i| -> ControlFlow<()> {
+            if let Some(v) = acc.take() {
+                acc = Some(f(v, i));
+            }
+            ControlFlow::Continue(())
+        });
+        acc.unwrap()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    fn assert_queue_fold_matches<Q: BitQueue>(q: &Q) {
+        let mut drained = Vec::new();
+        for i in q.clone() {
+            drained.push(i);
+        }
+
+        let folded_vec = q.clone().fold(Vec::new(), |mut acc, i| {
+            acc.push(i);
+            acc
+        });
+        assert_eq!(folded_vec, drained);
+
+        let expected_hash = drained
+            .iter()
+            .fold(0usize, |acc, &i| acc.wrapping_mul(131).wrapping_add(i + 1));
+        let folded_hash = q
+            .clone()
+            .fold(0usize, |acc, i| acc.wrapping_mul(131).wrapping_add(i + 1));
+        assert_eq!(folded_hash, expected_hash);
+
+        let mut for_each_vec = Vec::new();
+        q.clone().for_each(|i| for_each_vec.push(i));
+        assert_eq!(for_each_vec, drained);
+    }
+
+    #[test]
+    fn primitive_bit_queue_fold_partial_and_mixed_iteration() {
+        let masks: &[u64] = &[
+            0,
+            1,
+            1 << 63,
+            (1 << 0) | (1 << 31) | (1 << 63),
+            0x0123_4567_89ab_cdef,
+            u64::MAX,
+        ];
+
+        for &mask in masks {
+            let mut q = PrimitiveBitQueue::new(mask);
+            assert_queue_fold_matches(&q);
+            for _ in 0..=66 {
+                let _ = q.next();
+                assert_queue_fold_matches(&q);
+            }
+
+            // Mixed next() and zero_first_n()
+            for skip in [0usize, 1, 7, 31, 32, 63, 64, 65, 128] {
+                let mut q = PrimitiveBitQueue::new(mask);
+                let _ = q.next();
+                q.zero_first_n(skip);
+                assert_queue_fold_matches(&q);
+                let _ = q.next();
+                q.zero_first_n(skip / 2);
+                assert_queue_fold_matches(&q);
+                let _ = q.next();
+                assert_queue_fold_matches(&q);
+            }
+        }
+
+        assert_queue_fold_matches(&PrimitiveBitQueue::<u64>::empty());
+        assert_queue_fold_matches(&PrimitiveBitQueue::<u64>::filled());
+    }
+
+    fn check_array_bit_queue_fold<const N: usize>(arrays: &[[u64; N]]) {
+        assert_queue_fold_matches(&ArrayBitQueue::<u64, N>::empty());
+
+        let mut filled = ArrayBitQueue::<u64, N>::filled();
+        assert_queue_fold_matches(&filled);
+        filled.zero_first_n(N * 64 - 3);
+        assert_queue_fold_matches(&filled);
+        while filled.next().is_some() {
+            assert_queue_fold_matches(&filled);
+        }
+        assert_eq!(filled.next(), None);
+        assert_queue_fold_matches(&filled);
+
+        for array in arrays {
+            let mut q = ArrayBitQueue::new(*array);
+            assert_queue_fold_matches(&q);
+
+            // Step through every single element and past the end
+            loop {
+                let item = q.next();
+                assert_queue_fold_matches(&q);
+                if item.is_none() {
+                    break;
+                }
+            }
+            // Extra next() after exhaustion must keep range valid
+            assert_eq!(q.next(), None);
+            assert_queue_fold_matches(&q);
+
+            // Mixed next() + zero_first_n() across word boundaries, behind current word,
+            // within current word, at last word, and past end.
+            let total_bits = N * 64;
+            let mut cut_points = Vec::new();
+            for w in 0..=N {
+                let base = w * 64;
+                if base > 0 {
+                    cut_points.push(base - 1);
+                }
+                cut_points.push(base);
+                cut_points.push(base + 1);
+                cut_points.push(base + 37);
+            }
+            cut_points.push(total_bits + 128);
+
+            for &cut1 in &cut_points {
+                let mut q = ArrayBitQueue::new(*array);
+                let _ = q.next();
+                let _ = q.next();
+                q.zero_first_n(cut1);
+                assert_queue_fold_matches(&q);
+
+                let _ = q.next();
+                assert_queue_fold_matches(&q);
+
+                // Calling zero_first_n with an earlier index must not corrupt active state
+                q.zero_first_n(0);
+                assert_queue_fold_matches(&q);
+                q.zero_first_n(cut1);
+                assert_queue_fold_matches(&q);
+
+                // Advance to near/past end
+                q.zero_first_n(cut1.saturating_add(65));
+                assert_queue_fold_matches(&q);
+                let _ = q.next();
+                assert_queue_fold_matches(&q);
+            }
+        }
+    }
+
+    #[test]
+    fn array_bit_queue_fold_partial_and_mixed_iteration() {
+        check_array_bit_queue_fold::<2>(&[
+            [0, 0],
+            [1, 0],
+            [0, 1 << 63],
+            [(1 << 0) | (1 << 63), (1 << 0) | (1 << 63)],
+            [0x0f0f_0001_8000_0003, 0x8000_0010_0000_00f0],
+        ]);
+        check_array_bit_queue_fold::<4>(&[
+            [0, 0, 0, 0],
+            [1, 0, 0, 0],
+            [0, 0, 0, 1 << 63],
+            [0, 0x5500_0000_0000_0001, 0, 0x8000_0000_0000_0003],
+            [0x101, 0x8000_0000_0000_0001, 0x00ff, 0xf000_0000_0000_0000],
+        ]);
+        check_array_bit_queue_fold::<8>(&[
+            [0; 8],
+            [1, 0, 0, 0, 0, 0, 0, 1 << 63],
+            [0, 0, 0x3, 0, 0x8000_0000_0000_0001, 0, 0, 0x5],
+            [
+                0x11,
+                0x22,
+                0x44,
+                0x88,
+                0x100,
+                0x200,
+                0x400,
+                0x8000_0000_0000_0000,
+            ],
+        ]);
     }
 }

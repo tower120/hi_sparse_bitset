@@ -1276,3 +1276,222 @@ fn fuzzy_inplace_intersection_test(){
         assert_equal(&reference_union, &s1);
     }
 }
+
+#[test]
+fn partial_iter_fold_test() {
+    #[derive(Debug, Eq, PartialEq)]
+    struct NonCopyAcc(usize);
+
+    fn check_index_iter<T>(mut iter: crate::iter::IndexIter<T>)
+    where
+        T: crate::bitset_interface::LevelMasksIterExt + Clone,
+    {
+        loop {
+            let expected: Vec<usize> = {
+                let mut v = Vec::new();
+                for x in iter.clone() {
+                    v.push(x);
+                }
+                v
+            };
+
+            let folded = iter.clone().fold(Vec::new(), |mut acc, x| {
+                acc.push(x);
+                acc
+            });
+            assert_eq!(folded, expected);
+
+            let expected_hash = expected
+                .iter()
+                .fold(0usize, |acc, &x| acc.wrapping_mul(131).wrapping_add(x + 1));
+            let folded_hash = iter.clone().fold(NonCopyAcc(0), |acc, x| {
+                NonCopyAcc(acc.0.wrapping_mul(131).wrapping_add(x + 1))
+            });
+            assert_eq!(folded_hash, NonCopyAcc(expected_hash));
+
+            let mut traversed = Vec::new();
+            iter.clone().for_each(|x| traversed.push(x));
+            assert_eq!(traversed, expected);
+
+            if iter.next().is_none() {
+                break;
+            }
+        }
+        assert_eq!(
+            iter.fold(NonCopyAcc(17), |acc, x| NonCopyAcc(acc.0 + x)),
+            NonCopyAcc(17)
+        );
+    }
+
+    fn check_block_iter<T>(mut iter: crate::iter::BlockIter<T>)
+    where
+        T: crate::bitset_interface::LevelMasksIterExt + Clone,
+    {
+        loop {
+            let expected_blocks: Vec<_> = {
+                let mut v = Vec::new();
+                for b in iter.clone() {
+                    v.push(b);
+                }
+                v
+            };
+
+            let folded_blocks = iter.clone().fold(Vec::new(), |mut acc, b| {
+                acc.push(b);
+                acc
+            });
+            assert_eq!(folded_blocks, expected_blocks);
+
+            // Also verify into_indices().fold() from partially consumed BlockIter
+            let expected_indices: Vec<usize> =
+                expected_blocks.iter().flat_map(|b| b.iter()).collect();
+            let mut idx_iter = iter.clone().into_indices();
+            let folded_indices = idx_iter.clone().fold(Vec::new(), |mut acc, x| {
+                acc.push(x);
+                acc
+            });
+            assert_eq!(folded_indices, expected_indices);
+            if idx_iter.next().is_some() {
+                let rest = idx_iter.fold(Vec::new(), |mut acc, x| {
+                    acc.push(x);
+                    acc
+                });
+                assert_eq!(rest, expected_indices[1..]);
+            }
+
+            if iter.next().is_none() {
+                break;
+            }
+        }
+        assert_eq!(
+            iter.fold(NonCopyAcc(23), |acc, b| NonCopyAcc(acc.0 + b.len())),
+            NonCopyAcc(23)
+        );
+    }
+
+    // Span multiple data blocks, level1 blocks, and level0 blocks across 64/128/256 configs.
+    let indices_a = [
+        0, 1, 63, 64, 65, 127, 128, 191, 255, 256, 4095, 4096, 4097, 8191, 8192, 16383, 16384,
+        16500, 65535, 65536, 65537, 131072,
+    ];
+    let indices_b = [
+        1, 63, 65, 128, 255, 4096, 8192, 16384, 65536, 131072, 200000,
+    ];
+
+    let empty = HiSparseBitset::default();
+    check_index_iter(empty.iter());
+    check_block_iter(empty.block_iter());
+    check_index_iter(empty.iter().move_to(IndexCursor::end()));
+    check_block_iter(empty.block_iter().move_to(BlockCursor::end()));
+
+    let set_a: HiSparseBitset = indices_a.into();
+    let set_b: HiSparseBitset = indices_b.into();
+
+    check_index_iter(set_a.iter());
+    check_block_iter(set_a.block_iter());
+
+    // Mixed next() + cursor() + move_to() + next() + fold()
+    for step in [0, 1, 3, 7, 12, indices_a.len() - 1, indices_a.len()] {
+        let mut it = set_a.iter();
+        for _ in 0..step {
+            let _ = it.next();
+        }
+        let cursor = it.cursor();
+        let mut moved = set_a.iter().move_to(cursor);
+        let folded = moved.clone().fold(Vec::new(), |mut acc, x| {
+            acc.push(x);
+            acc
+        });
+        assert_eq!(folded, indices_a[step..]);
+        let _ = moved.next();
+        let after_one = (step + 1).min(indices_a.len());
+        let folded_after = moved.fold(Vec::new(), |mut acc, x| {
+            acc.push(x);
+            acc
+        });
+        assert_eq!(folded_after, indices_a[after_one..]);
+    }
+    check_index_iter(set_a.iter().move_to(IndexCursor::end()));
+    check_block_iter(set_a.block_iter().move_to(BlockCursor::end()));
+
+    // Non-TRUSTED_HIERARCHY operations (intersection / difference / reduce)
+    let inter = &set_a & &set_b;
+    check_index_iter(inter.iter());
+    check_block_iter(inter.block_iter());
+
+    let diff = &set_a - &set_b;
+    check_index_iter(diff.iter());
+    check_block_iter(diff.block_iter());
+
+    let disjoint_a: HiSparseBitset = [0, 64, 4096, 65536].into();
+    let disjoint_b: HiSparseBitset = [1, 65, 4097, 65537].into();
+    let empty_inter = &disjoint_a & &disjoint_b;
+    check_index_iter(empty_inter.iter());
+    check_block_iter(empty_inter.block_iter());
+
+    let sets = [set_a.clone(), set_b.clone()];
+    let red_and = reduce(And, sets.iter()).unwrap();
+    check_index_iter(red_and.iter());
+    check_block_iter(red_and.block_iter());
+
+    let red_or = reduce(Or, sets.iter()).unwrap();
+    check_index_iter(red_or.iter());
+    check_block_iter(red_or.block_iter());
+
+    let red_xor = reduce(Xor, sets.iter()).unwrap();
+    check_index_iter(red_xor.iter());
+    check_block_iter(red_xor.block_iter());
+
+    let red_sub = reduce(Sub, sets.iter()).unwrap();
+    check_index_iter(red_sub.iter());
+    check_block_iter(red_sub.block_iter());
+}
+
+#[test]
+fn data_block_iter_fold_test() {
+    fn check_data_block<B: BitBlock>(block: DataBlock<B>) {
+        let mut iter = block.iter();
+        let all: Vec<usize> = {
+            let mut v = Vec::new();
+            for x in iter.clone() {
+                v.push(x);
+            }
+            v
+        };
+
+        for k in 0..=all.len() + 1 {
+            let expected = &all[k.min(all.len())..];
+            let folded = iter.clone().fold(Vec::new(), |mut acc, x| {
+                acc.push(x);
+                acc
+            });
+            assert_eq!(folded, expected);
+            let _ = iter.next();
+        }
+    }
+
+    check_data_block(DataBlock::new(0, 0u64));
+    check_data_block(DataBlock::new(
+        64,
+        (1u64 << 0) | (1u64 << 31) | (1u64 << 63),
+    ));
+
+    #[cfg(feature = "simd")]
+    {
+        check_data_block(DataBlock::new(128, wide::u64x2::ZERO));
+        check_data_block(DataBlock::new(
+            128,
+            wide::u64x2::from([0x5501, 0x8000_0000_0000_0003]),
+        ));
+        check_data_block(DataBlock::new(256, wide::u64x4::ZERO));
+        check_data_block(DataBlock::new(
+            256,
+            wide::u64x4::from([0x1, 0, 0x8000_0000_0000_0001, 0xf]),
+        ));
+        check_data_block(DataBlock::new(512, wide::u64x8::ZERO));
+        check_data_block(DataBlock::new(
+            512,
+            wide::u64x8::from([0x1, 0, 0x3, 0, 0x7, 0, 0xf, 1u64 << 63]),
+        ));
+    }
+}

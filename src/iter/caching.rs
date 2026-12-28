@@ -314,6 +314,21 @@ where
             ControlFlow::Continue(())
         });
     }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let mut acc = Some(init);
+        let _ = self.traverse(|block| -> ControlFlow<()> {
+            if let Some(v) = acc.take() {
+                acc = Some(f(v, block));
+            }
+            ControlFlow::Continue(())
+        });
+        acc.unwrap()
+    }
 }
 
 impl<T> Drop for BlockIter<T>
@@ -515,6 +530,21 @@ where
             f(index);
             ControlFlow::Continue(())
         });
+    }
+
+    #[inline]
+    fn fold<B, F>(self, init: B, mut f: F) -> B
+    where
+        F: FnMut(B, Self::Item) -> B,
+    {
+        let mut acc = Some(init);
+        let _ = self.traverse(|index| -> ControlFlow<()> {
+            if let Some(v) = acc.take() {
+                acc = Some(f(v, index));
+            }
+            ControlFlow::Continue(())
+        });
+        acc.unwrap()
     }
 }
 
