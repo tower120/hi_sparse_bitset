@@ -314,6 +314,15 @@ where
             ControlFlow::Continue(())
         });
     }
+
+    #[inline]
+    fn count(self) -> usize {
+        let mut count = 0;
+        self.for_each(|_| {
+            count += 1;
+        });
+        count
+    }
 }
 
 impl<T> Drop for BlockIter<T>
@@ -515,6 +524,15 @@ where
             f(index);
             ControlFlow::Continue(())
         });
+    }
+
+    #[inline]
+    fn count(self) -> usize {
+        let mut count = self.data_block_iter.bit_block_iter.count_ones();
+        self.block_iter.for_each(|block| {
+            count += block.len();
+        });
+        count
     }
 }
 

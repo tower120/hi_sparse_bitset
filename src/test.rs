@@ -1276,3 +1276,175 @@ fn fuzzy_inplace_intersection_test(){
         assert_equal(&reference_union, &s1);
     }
 }
+
+#[test]
+fn partial_iter_count_test() {
+    fn check_index_iter<T>(mut iter: crate::iter::IndexIter<T>)
+    where
+        T: crate::bitset_interface::LevelMasksIterExt + Clone,
+    {
+        loop {
+            let expected_len = {
+                let mut tmp = iter.clone();
+                let mut n = 0usize;
+                while tmp.next().is_some() {
+                    n += 1;
+                }
+                n
+            };
+
+            assert_eq!(iter.clone().count(), expected_len);
+
+            if iter.next().is_none() {
+                break;
+            }
+        }
+        assert_eq!(iter.count(), 0);
+    }
+
+    fn check_block_iter<T>(mut iter: crate::iter::BlockIter<T>)
+    where
+        T: crate::bitset_interface::LevelMasksIterExt + Clone,
+    {
+        loop {
+            let expected_blocks: Vec<_> = {
+                let mut v = Vec::new();
+                for b in iter.clone() {
+                    v.push(b);
+                }
+                v
+            };
+
+            assert_eq!(iter.clone().count(), expected_blocks.len());
+
+            // Also verify into_indices().count() from partially consumed BlockIter
+            let expected_indices_len: usize = expected_blocks.iter().map(|b| b.len()).sum();
+            let mut idx_iter = iter.clone().into_indices();
+            assert_eq!(idx_iter.clone().count(), expected_indices_len);
+            if idx_iter.next().is_some() {
+                assert_eq!(idx_iter.count(), expected_indices_len - 1);
+            }
+
+            if iter.next().is_none() {
+                break;
+            }
+        }
+        assert_eq!(iter.count(), 0);
+    }
+
+    // Span multiple data blocks, level1 blocks, and level0 blocks across 64/128/256 configs.
+    let indices_a = [
+        0, 1, 63, 64, 65, 127, 128, 191, 255, 256, 4095, 4096, 4097, 8191, 8192, 16383, 16384,
+        16500, 65535, 65536, 65537, 131072,
+    ];
+    let indices_b = [
+        1, 63, 65, 128, 255, 4096, 8192, 16384, 65536, 131072, 200000,
+    ];
+
+    let empty = HiSparseBitset::default();
+    check_index_iter(empty.iter());
+    check_block_iter(empty.block_iter());
+    check_index_iter(empty.iter().move_to(IndexCursor::end()));
+    check_block_iter(empty.block_iter().move_to(BlockCursor::end()));
+
+    let set_a: HiSparseBitset = indices_a.into();
+    let set_b: HiSparseBitset = indices_b.into();
+
+    check_index_iter(set_a.iter());
+    check_block_iter(set_a.block_iter());
+
+    // Mixed next() + cursor() + move_to() + next() + count()
+    for step in [0, 1, 3, 7, 12, indices_a.len() - 1, indices_a.len()] {
+        let mut it = set_a.iter();
+        for _ in 0..step {
+            let _ = it.next();
+        }
+        let cursor = it.cursor();
+        let mut moved = set_a.iter().move_to(cursor);
+        assert_eq!(moved.clone().count(), indices_a.len() - step);
+        let _ = moved.next();
+        let after_one = (step + 1).min(indices_a.len());
+        assert_eq!(moved.count(), indices_a.len() - after_one);
+    }
+    check_index_iter(set_a.iter().move_to(IndexCursor::end()));
+    check_block_iter(set_a.block_iter().move_to(BlockCursor::end()));
+
+    // Non-TRUSTED_HIERARCHY operations (intersection / difference / reduce)
+    let inter = &set_a & &set_b;
+    check_index_iter(inter.iter());
+    check_block_iter(inter.block_iter());
+
+    let diff = &set_a - &set_b;
+    check_index_iter(diff.iter());
+    check_block_iter(diff.block_iter());
+
+    let disjoint_a: HiSparseBitset = [0, 64, 4096, 65536].into();
+    let disjoint_b: HiSparseBitset = [1, 65, 4097, 65537].into();
+    let empty_inter = &disjoint_a & &disjoint_b;
+    check_index_iter(empty_inter.iter());
+    check_block_iter(empty_inter.block_iter());
+
+    let sets = [set_a.clone(), set_b.clone()];
+    let red_and = reduce(And, sets.iter()).unwrap();
+    check_index_iter(red_and.iter());
+    check_block_iter(red_and.block_iter());
+
+    let red_or = reduce(Or, sets.iter()).unwrap();
+    check_index_iter(red_or.iter());
+    check_block_iter(red_or.block_iter());
+
+    let red_xor = reduce(Xor, sets.iter()).unwrap();
+    check_index_iter(red_xor.iter());
+    check_block_iter(red_xor.block_iter());
+
+    let red_sub = reduce(Sub, sets.iter()).unwrap();
+    check_index_iter(red_sub.iter());
+    check_block_iter(red_sub.block_iter());
+}
+
+#[test]
+fn data_block_iter_count_test() {
+    fn check_data_block<B: BitBlock>(block: DataBlock<B>) {
+        let mut iter = block.iter();
+        let total = {
+            let mut tmp = iter.clone();
+            let mut n = 0usize;
+            while tmp.next().is_some() {
+                n += 1;
+            }
+            n
+        };
+        assert_eq!(block.len(), total);
+
+        for k in 0..=total + 1 {
+            let expected = total.saturating_sub(k);
+            assert_eq!(iter.clone().count(), expected);
+            let _ = iter.next();
+        }
+    }
+
+    check_data_block(DataBlock::new(0, 0u64));
+    check_data_block(DataBlock::new(
+        64,
+        (1u64 << 0) | (1u64 << 31) | (1u64 << 63),
+    ));
+
+    #[cfg(feature = "simd")]
+    {
+        check_data_block(DataBlock::new(128, wide::u64x2::ZERO));
+        check_data_block(DataBlock::new(
+            128,
+            wide::u64x2::from([0x5501, 0x8000_0000_0000_0003]),
+        ));
+        check_data_block(DataBlock::new(256, wide::u64x4::ZERO));
+        check_data_block(DataBlock::new(
+            256,
+            wide::u64x4::from([0x1, 0, 0x8000_0000_0000_0001, 0xf]),
+        ));
+        check_data_block(DataBlock::new(512, wide::u64x8::ZERO));
+        check_data_block(DataBlock::new(
+            512,
+            wide::u64x8::from([0x1, 0, 0x3, 0, 0x7, 0, 0xf, 1u64 << 63]),
+        ));
+    }
+}

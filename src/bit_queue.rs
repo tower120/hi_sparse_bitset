@@ -58,6 +58,9 @@ pub trait BitQueue: Iterator<Item = usize> + Clone {
     /// Current index. Equals len - if iteration finished.
     fn current(&self) -> usize;
 
+    /// Number of remaining set bits in this queue.
+    fn count_ones(&self) -> usize;
+
     fn traverse<F, B>(self, f: F) -> ControlFlow<B>
     where
         F: FnMut(usize) -> ControlFlow<B>;
@@ -115,6 +118,11 @@ where
     }
 
     #[inline]
+    fn count_ones(&self) -> usize {
+        self.bit_block_iter.len()
+    }
+
+    #[inline]
     fn traverse<F, B>(self, f: F) -> ControlFlow<B> 
     where
         F: FnMut(usize) -> ControlFlow<B> 
@@ -140,6 +148,11 @@ where
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         self.bit_block_iter.next()
+    }
+
+    #[inline]
+    fn count(self) -> usize {
+        self.bit_block_iter.len()
     }
 }
 
@@ -265,6 +278,15 @@ where
     }
 
     #[inline]
+    fn count_ones(&self) -> usize {
+        let mut sum = self.bit_block_iters[0].len();
+        for i in (self.bit_block_index + 1)..N {
+            sum += self.bit_block_iters[i].len();
+        }
+        sum
+    }
+
+    #[inline]
     fn traverse<F, B>(mut self, mut f: F) -> ControlFlow<B>
     where
         F: FnMut(usize) -> ControlFlow<B>
@@ -326,5 +348,165 @@ where
             f(i);
             ControlFlow::Continue(())
         });
+    }
+
+    #[inline]
+    fn count(self) -> usize {
+        self.count_ones()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    fn assert_queue_count_matches<Q: BitQueue>(q: &Q) {
+        let mut drained = Vec::new();
+        for i in q.clone() {
+            drained.push(i);
+        }
+
+        assert_eq!(q.count_ones(), drained.len());
+        assert_eq!(q.clone().count(), drained.len());
+    }
+
+    #[test]
+    fn primitive_bit_queue_count_partial_and_mixed_iteration() {
+        let masks: &[u64] = &[
+            0,
+            1,
+            1 << 63,
+            (1 << 0) | (1 << 31) | (1 << 63),
+            0x0123_4567_89ab_cdef,
+            u64::MAX,
+        ];
+
+        for &mask in masks {
+            let mut q = PrimitiveBitQueue::new(mask);
+            assert_queue_count_matches(&q);
+            for _ in 0..=66 {
+                let _ = q.next();
+                assert_queue_count_matches(&q);
+            }
+
+            // Mixed next() and zero_first_n()
+            for skip in [0usize, 1, 7, 31, 32, 63, 64, 65, 128] {
+                let mut q = PrimitiveBitQueue::new(mask);
+                let _ = q.next();
+                q.zero_first_n(skip);
+                assert_queue_count_matches(&q);
+                let _ = q.next();
+                q.zero_first_n(skip / 2);
+                assert_queue_count_matches(&q);
+                let _ = q.next();
+                assert_queue_count_matches(&q);
+            }
+        }
+
+        assert_queue_count_matches(&PrimitiveBitQueue::<u64>::empty());
+        assert_queue_count_matches(&PrimitiveBitQueue::<u64>::filled());
+    }
+
+    fn check_array_bit_queue_count<const N: usize>(arrays: &[[u64; N]]) {
+        assert_queue_count_matches(&ArrayBitQueue::<u64, N>::empty());
+
+        let mut filled = ArrayBitQueue::<u64, N>::filled();
+        assert_queue_count_matches(&filled);
+        filled.zero_first_n(N * 64 - 3);
+        assert_queue_count_matches(&filled);
+        while filled.next().is_some() {
+            assert_queue_count_matches(&filled);
+        }
+        assert_eq!(filled.next(), None);
+        assert_queue_count_matches(&filled);
+
+        for array in arrays {
+            let mut q = ArrayBitQueue::new(*array);
+            assert_queue_count_matches(&q);
+
+            // Step through every single element and past the end
+            loop {
+                let item = q.next();
+                assert_queue_count_matches(&q);
+                if item.is_none() {
+                    break;
+                }
+            }
+            // Extra next() after exhaustion must keep range valid
+            assert_eq!(q.next(), None);
+            assert_queue_count_matches(&q);
+
+            // Mixed next() + zero_first_n() across word boundaries, behind current word,
+            // within current word, at last word, and past end.
+            let total_bits = N * 64;
+            let mut cut_points = Vec::new();
+            for w in 0..=N {
+                let base = w * 64;
+                if base > 0 {
+                    cut_points.push(base - 1);
+                }
+                cut_points.push(base);
+                cut_points.push(base + 1);
+                cut_points.push(base + 37);
+            }
+            cut_points.push(total_bits + 128);
+
+            for &cut1 in &cut_points {
+                let mut q = ArrayBitQueue::new(*array);
+                let _ = q.next();
+                let _ = q.next();
+                q.zero_first_n(cut1);
+                assert_queue_count_matches(&q);
+
+                let _ = q.next();
+                assert_queue_count_matches(&q);
+
+                // Calling zero_first_n with an earlier index must not corrupt active state
+                q.zero_first_n(0);
+                assert_queue_count_matches(&q);
+                q.zero_first_n(cut1);
+                assert_queue_count_matches(&q);
+
+                // Advance to near/past end
+                q.zero_first_n(cut1.saturating_add(65));
+                assert_queue_count_matches(&q);
+                let _ = q.next();
+                assert_queue_count_matches(&q);
+            }
+        }
+    }
+
+    #[test]
+    fn array_bit_queue_count_partial_and_mixed_iteration() {
+        check_array_bit_queue_count::<2>(&[
+            [0, 0],
+            [1, 0],
+            [0, 1 << 63],
+            [(1 << 0) | (1 << 63), (1 << 0) | (1 << 63)],
+            [0x0f0f_0001_8000_0003, 0x8000_0010_0000_00f0],
+        ]);
+        check_array_bit_queue_count::<4>(&[
+            [0, 0, 0, 0],
+            [1, 0, 0, 0],
+            [0, 0, 0, 1 << 63],
+            [0, 0x5500_0000_0000_0001, 0, 0x8000_0000_0000_0003],
+            [0x101, 0x8000_0000_0000_0001, 0x00ff, 0xf000_0000_0000_0000],
+        ]);
+        check_array_bit_queue_count::<8>(&[
+            [0; 8],
+            [1, 0, 0, 0, 0, 0, 0, 1 << 63],
+            [0, 0, 0x3, 0, 0x8000_0000_0000_0001, 0, 0, 0x5],
+            [
+                0x11,
+                0x22,
+                0x44,
+                0x88,
+                0x100,
+                0x200,
+                0x400,
+                0x8000_0000_0000_0000,
+            ],
+        ]);
     }
 }
