@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.2
+### Optimization
+- `DataBlockIter::count` specialization, that like `DataBlock::len()` use hardware bit counting.
+
 ## 0.10.1
 Big Endian support.
 

@@ -141,6 +141,11 @@ impl<Block: BitBlock> Iterator for DataBlockIter<Block>{
             ControlFlow::Continue(())
         });
     }
+
+    #[inline]
+    fn count(self) -> usize {
+        self.bit_block_iter.count()
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -168,7 +173,7 @@ mod serde_test{
     #[test]
     pub fn test_serde_simd(){
         use wide::u64x4;
-        let bitblock = u64x4::new([16559505904331192437, 5239095950924718615, 11898057780972316399, 5585922389790652141]);
+        let bitblock = u64x4::from_array([16559505904331192437, 5239095950924718615, 11898057780972316399, 5585922389790652141]);
         let block = DataBlock::new(512, bitblock);
         
         // Serialize the person to a JSON string
