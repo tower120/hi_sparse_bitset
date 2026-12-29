@@ -264,7 +264,7 @@ impl BitBlock for wide::u64x2{
 
     #[inline]
     fn from_ne_bytes(bytes: Self::BytesArray) -> Self {
-        Self::new(unsafe{ mem::transmute(bytes) })
+        Self::from_array(unsafe{ mem::transmute(bytes) })
     }
 
     #[inline]
@@ -272,7 +272,7 @@ impl BitBlock for wide::u64x2{
         #[cfg(target_endian = "little")]
         { Self::from_ne_bytes(bytes) }
         #[cfg(target_endian = "big")]
-        { Self::new(unsafe{ mem::transmute::<_, [u64; 2]>(bytes) }.map(u64::from_le)) }
+        { Self::from_array(unsafe{ mem::transmute::<_, [u64; 2]>(bytes) }.map(u64::from_le)) }
     }
 }
 
@@ -318,7 +318,7 @@ impl BitBlock for wide::u64x4{
 
     #[inline]
     fn from_ne_bytes(bytes: Self::BytesArray) -> Self {
-        Self::new(unsafe{ mem::transmute(bytes) })
+        Self::from_array(unsafe{ mem::transmute(bytes) })
     }
 
     #[inline]
@@ -326,7 +326,7 @@ impl BitBlock for wide::u64x4{
         #[cfg(target_endian = "little")]
         { Self::from_ne_bytes(bytes) }
         #[cfg(target_endian = "big")]
-        { Self::new(unsafe{ mem::transmute::<_, [u64; 4]>(bytes) }.map(u64::from_le)) }
+        { Self::from_array(unsafe{ mem::transmute::<_, [u64; 4]>(bytes) }.map(u64::from_le)) }
     }
 }
 
@@ -374,7 +374,7 @@ impl BitBlock for wide::u64x8{
 
     #[inline]
     fn from_ne_bytes(bytes: Self::BytesArray) -> Self {
-        Self::new(unsafe{ mem::transmute(bytes) })
+        Self::from_array(unsafe{ mem::transmute(bytes) })
     }
 
     #[inline]
@@ -382,6 +382,6 @@ impl BitBlock for wide::u64x8{
         #[cfg(target_endian = "little")]
         { Self::from_ne_bytes(bytes) }
         #[cfg(target_endian = "big")]
-        { Self::new(unsafe{ mem::transmute::<_, [u64; 8]>(bytes) }.map(u64::from_le)) }
+        { Self::from_array(unsafe{ mem::transmute::<_, [u64; 8]>(bytes) }.map(u64::from_le)) }
     }
 }
