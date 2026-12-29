@@ -141,6 +141,11 @@ impl<Block: BitBlock> Iterator for DataBlockIter<Block>{
             ControlFlow::Continue(())
         });
     }
+
+    #[inline]
+    fn count(self) -> usize {
+        self.bit_block_iter.count()
+    }
 }
 
 #[cfg(feature = "serde")]

@@ -141,6 +141,11 @@ where
     fn next(&mut self) -> Option<Self::Item> {
         self.bit_block_iter.next()
     }
+
+    #[inline]
+    fn count(self) -> usize {
+        self.bit_block_iter.len()
+    }
 }
 
 /// [BitQueue] for array of [Primitive]s.
@@ -326,5 +331,19 @@ where
             f(i);
             ControlFlow::Continue(())
         });
+    }
+
+    #[inline]
+    fn count(self) -> usize {
+        // Do not skip passed bit_blocks - they are nullated.
+        // Just go in one unrolled loop unconditionally - bitcount is super cheap.
+        let mut sum = self.bit_block_iters[0].len();
+        for i in 1..N {
+            sum += 
+                // # SAFETY: get_unchecked - just to make sure compiler will not have any second thoughts.
+                unsafe{ self.bit_block_iters.get_unchecked(i) }
+                .len();
+        }
+        sum
     }
 }
