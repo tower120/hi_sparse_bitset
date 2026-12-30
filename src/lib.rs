@@ -123,7 +123,7 @@
 //!
 //! [BitSetInterface] iterators have [fold] specialization and stable [try_fold] version - [traverse_fold].
 //! Also stable [try_for_each] version - [traverse].
-//! For tight loops, traversing is observably faster than iterating.
+//! For tight loops, traversing/folding/for-eaching is observably faster than iterating.
 //!
 //! [fold]: core::iter::Iterator::for_each
 //! [try_fold]: core::iter::Iterator::try_fold

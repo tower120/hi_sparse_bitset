@@ -11,6 +11,7 @@ Iterators `count` + `fold` specializations and improvements.
 - `IndexIter::fold` specialization instead of `for_each` for better method coverage.
 
 ### Added
+- `DataBlock::traverse_fold`.
 - `DataBlockIter::traverse_fold`.
 - `BlockIter::traverse_fold`.
 - `IndexIter::traverse_fold`.
@@ -20,7 +21,7 @@ Iterators `count` + `fold` specializations and improvements.
   otherwise - you can tolerate - `DataBlock::traverse` interface.
 
 ### Changed
-- `BitBlock` interafce changed. [Rationale]: It is highly unlikely you ever touched it.
+- `BitBlock` interface changed. [Rationale]: It is highly unlikely you ever touched it.
 
 ## 0.10.1
 Big Endian support.
