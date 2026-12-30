@@ -1,7 +1,6 @@
 # Changelog
 
 ## 0.11.0
-
 Iterators `count` + `fold` specializations and improvements.
 
 ### Optimization
