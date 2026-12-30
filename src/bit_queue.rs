@@ -61,6 +61,11 @@ pub trait BitQueue: Iterator<Item = usize> + Clone {
     fn traverse<F, B>(self, f: F) -> ControlFlow<B>
     where
         F: FnMut(usize) -> ControlFlow<B>;
+
+    fn traverse_fold<F, Acc, Break>(self, init: Acc, f: F) 
+        -> ControlFlow<Break, Acc>
+    where
+        F: FnMut(Acc, usize) -> ControlFlow<Break, Acc>;
     
 /*    // TODO: remove ?
     fn is_empty(&self) -> bool;*/
@@ -125,6 +130,18 @@ where
         bit_utils::traverse_one_bits(block, f)
     }
 
+    #[inline]
+    fn traverse_fold<F, Acc, Break>(self, init: Acc, f: F) 
+        -> ControlFlow<Break, Acc>
+    where
+        F: FnMut(Acc, usize) -> ControlFlow<Break, Acc>
+    {
+        let block: P = unsafe{
+            mem::transmute_copy(&self.bit_block_iter)
+        };
+        bit_utils::try_fold_one_bits(block, init, f)
+    }
+    
     /*fn is_empty(&self) -> bool {
         is_empty(&self.bit_block_iter)
     }*/
@@ -290,7 +307,30 @@ where
             bit_utils::traverse_array_one_bits( slice, |i|f(start_index + i))
         }
     }
-
+    
+    #[inline]
+    fn traverse_fold<F, Acc, Break>(mut self, init: Acc, mut f: F) 
+        -> ControlFlow<Break, Acc>
+    where
+        F: FnMut(Acc, usize) -> ControlFlow<Break, Acc> 
+    {
+        // It is faster to iterate all in one go, in compare to
+        // "iterating active value, then the rest ones".
+        unsafe{
+            // copy active back to its place.
+            // compiler should optimize away this for newly constructed BitQueue.
+            *self.bit_block_iters.get_unchecked_mut(self.bit_block_index) = self.bit_block_iters[0];
+            
+            let slice: &[P] = core::slice::from_raw_parts(
+                // cast is safe because OneBitsIter<P> transmutable to P.
+                self.bit_block_iters.as_ptr().add(self.bit_block_index).cast(),
+                N - self.bit_block_index
+            );
+            
+            let start_index = self.bit_block_index*size_of::<P>() * 8;
+            bit_utils::try_fold_array_one_bits( slice, init, |acc, i| f(acc, start_index + i))
+        }
+    }
 
 /*    #[inline]
     fn is_empty(&self) -> bool {

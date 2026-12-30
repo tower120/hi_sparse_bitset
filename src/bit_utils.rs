@@ -169,6 +169,57 @@ where
     ControlFlow::Continue(())
 }
 
+/// Blocks traversed in the same order as [set_array_bit], [get_array_bit].
+#[inline]
+pub fn try_fold_array_one_bits<P, F, Acc, Break>(array: &[P], init: Acc, mut f: F) 
+    -> ControlFlow<Break, Acc>
+where
+    P: Primitive,
+    F: FnMut(Acc, usize) -> ControlFlow<Break, Acc>
+{
+    let mut acc = init;
+
+    let len = array.len();
+    for i in 0..len{
+        let element = unsafe{*array.get_unchecked(i)};
+        let control = try_fold_one_bits(
+            element,
+            acc,
+            |block_acc, r|{
+                let index = i*size_of::<P>()*8 + r;
+                f(block_acc, index)
+            }
+        );
+
+        match control{
+            ControlFlow::Continue(new_acc) => acc = new_acc,
+            ControlFlow::Break(e) => return ControlFlow::Break(e),
+        }        
+    }
+
+    ControlFlow::Continue(acc)
+}
+
+#[inline]
+pub fn try_fold_one_bits<P, F, Acc, Break>(mut element: P, init: Acc, mut f: F) 
+    -> ControlFlow<Break, Acc>
+where
+    P: Primitive,
+    F: FnMut(Acc, usize) -> ControlFlow<Break, Acc>
+{
+    let mut acc = init;
+
+    while let Some(index) = pop_front(&mut element){
+        let control = f(acc, index as usize);
+        match control{
+            ControlFlow::Continue(new_acc) => acc = new_acc,
+            ControlFlow::Break(e) => return ControlFlow::Break(e),
+        }
+    }
+
+    ControlFlow::Continue(acc)
+}
+
 /// This is 15% slower then "traverse" version
 #[inline]
 pub fn one_bits_iter<P>(element: P) -> OneBitsIter<P> {

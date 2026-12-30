@@ -111,7 +111,7 @@ pub struct DataBlockIter<Block: BitBlock>{
 impl<Block: BitBlock> DataBlockIter<Block>{
     /// Stable version of [try_for_each].
     /// 
-    /// traverse approx. 15% faster then iterator
+    /// traverse approx. 15% faster then next-ing iterator.
     /// 
     /// [try_for_each]: core::iter::Iterator::try_for_each
     #[inline]
@@ -121,6 +121,20 @@ impl<Block: BitBlock> DataBlockIter<Block>{
     {
         self.bit_block_iter.traverse(|index| f(self.start_index + index))
     }    
+
+    /// Stable version of [try_fold].
+    /// 
+    /// traverse approx. 15% faster then next-ing iterator.
+    /// 
+    /// [try_fold]: core::iter::Iterator::try_fold
+    #[inline]
+    pub fn traverse_fold<F, Acc, Break>(self, init: Acc, mut f: F) 
+        -> ControlFlow<Break, Acc>
+    where
+        F: FnMut(Acc, usize) -> ControlFlow<Break, Acc> 
+    {
+        self.bit_block_iter.traverse_fold(init, move |acc, index| f(acc, self.start_index + index))
+    }
 }
 
 impl<Block: BitBlock> Iterator for DataBlockIter<Block>{
@@ -132,14 +146,18 @@ impl<Block: BitBlock> Iterator for DataBlockIter<Block>{
     }
 
     #[inline]
-    fn for_each<F>(self, mut f: F)
+    fn fold<B, F>(self, init: B, mut f: F) -> B
     where
-        F: FnMut(Self::Item)
+        F: FnMut(B, Self::Item) -> B,
     {
-        let _ = self.traverse(|index| -> ControlFlow<()> {
-            f(index);
-            ControlFlow::Continue(())
-        });
+        let res = self.traverse_fold(init, move |acc, index| -> ControlFlow<(), B> {
+                ControlFlow::Continue(f(acc, index))
+            }            
+        );
+        unsafe{
+            // We NEVER fail.
+            res.continue_value().unwrap_unchecked()
+        }        
     }
 
     #[inline]

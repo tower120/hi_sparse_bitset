@@ -3,6 +3,10 @@
 ## 0.10.2
 ### Optimization
 - `DataBlockIter::count` specialization, that like `DataBlock::len()` use hardware bit counting.
+- `DataBlockIter::fold` specialization instead of `for_each` for better method coverage.
+
+### Added
+- `DataBlockIter::traverse_fold`.
 
 ## 0.10.1
 Big Endian support.
