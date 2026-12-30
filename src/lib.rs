@@ -119,11 +119,15 @@
 //! [Cursor]: crate::iter::IndexCursor
 //! [move_to]: crate::iter::IndexIter::move_to
 //!
-//! # Iterator::for_each
+//! # Iterator::fold
 //!
-//! [BitSetInterface] iterators have [for_each] specialization and stable [try_for_each] version - [traverse].
+//! [BitSetInterface] iterators have [fold] specialization and stable [try_fold] version - [traverse_fold].
+//! Also stable [try_for_each] version - [traverse].
 //! For tight loops, traversing is observably faster than iterating.
 //!
+//! [fold]: core::iter::Iterator::for_each
+//! [try_fold]: core::iter::Iterator::try_fold
+//! [traverse_fold]: crate::iter::IndexIter::traverse_fold
 //! [for_each]: core::iter::Iterator::for_each
 //! [try_for_each]: core::iter::Iterator::try_for_each
 //! [traverse]: crate::iter::IndexIter::traverse

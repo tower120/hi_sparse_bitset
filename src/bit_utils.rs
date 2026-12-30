@@ -130,6 +130,7 @@ where
     index
 }
 
+/* 
 /// Blocks traversed in the same order as [set_array_bit], [get_array_bit].
 #[inline]
 pub fn traverse_array_one_bits<P, F, B>(array: &[P], mut f: F) -> ControlFlow<B>
@@ -167,7 +168,8 @@ where
         }
     }
     ControlFlow::Continue(())
-}
+} 
+*/
 
 /// Blocks traversed in the same order as [set_array_bit], [get_array_bit].
 #[inline]

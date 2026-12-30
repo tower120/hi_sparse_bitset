@@ -58,9 +58,13 @@ pub trait BitQueue: Iterator<Item = usize> + Clone {
     /// Current index. Equals len - if iteration finished.
     fn current(&self) -> usize;
 
-    fn traverse<F, B>(self, f: F) -> ControlFlow<B>
+    #[inline]
+    fn traverse<F, B>(self, mut f: F) -> ControlFlow<B>
     where
-        F: FnMut(usize) -> ControlFlow<B>;
+        F: FnMut(usize) -> ControlFlow<B>
+    {
+        self.traverse_fold((), |_, i| f(i))
+    }
 
     fn traverse_fold<F, Acc, Break>(self, init: Acc, f: F) 
         -> ControlFlow<Break, Acc>
@@ -117,17 +121,6 @@ where
     #[inline]
     fn current(&self) -> usize {
         trailing_zeroes(&self.bit_block_iter)
-    }
-
-    #[inline]
-    fn traverse<F, B>(self, f: F) -> ControlFlow<B> 
-    where
-        F: FnMut(usize) -> ControlFlow<B> 
-    {
-        let block: P = unsafe{
-            mem::transmute_copy(&self.bit_block_iter)
-        };
-        bit_utils::traverse_one_bits(block, f)
     }
 
     #[inline]
@@ -284,28 +277,6 @@ where
     fn current(&self) -> usize {
         let active_block_iter = &self.bit_block_iters[0];
         self.bit_block_index * size_of::<P>() * 8 + trailing_zeroes(active_block_iter)
-    }
-
-    #[inline]
-    fn traverse<F, B>(mut self, mut f: F) -> ControlFlow<B>
-    where
-        F: FnMut(usize) -> ControlFlow<B>
-    {
-        // This is faster, then iterating active value, then the rest ones
-        unsafe{
-            // copy active back to its place.
-            // compiler should optimize away this for newly constructed BitQueue.
-            *self.bit_block_iters.get_unchecked_mut(self.bit_block_index) = self.bit_block_iters[0];
-            
-            let slice: &[P] = core::slice::from_raw_parts(
-                // cast is safe because OneBitsIter<P> transmutable to P.
-                self.bit_block_iters.as_ptr().add(self.bit_block_index).cast(),
-                N - self.bit_block_index
-            );
-            
-            let start_index = self.bit_block_index*size_of::<P>()*8;
-            bit_utils::traverse_array_one_bits( slice, |i|f(start_index + i))
-        }
     }
     
     #[inline]

@@ -77,18 +77,24 @@ pub trait BitBlock
         bit_utils::get_array_bit_unchecked(array, bit_index)
     }
 
-    // TODO: This can be removed, since there is BitQueue::traverse
-    //       which do the same and perform the same in optimized build.
     /// Returns [Break] if traverse was interrupted (`f` returns [Break]).
     ///
     /// [Break]: ControlFlow::Break
     #[inline]
-    fn traverse_bits<F, B>(&self, f: F) -> ControlFlow<B>
+    fn try_for_each_bit<F, B>(&self, mut f: F) -> ControlFlow<B>
     where
         F: FnMut(usize) -> ControlFlow<B>
     {
+        self.try_fold_bits((), |_, i| f(i))   
+    }
+
+    #[inline]
+    fn try_fold_bits<F, Acc, Break>(&self, init: Acc, f: F) -> ControlFlow<Break, Acc>
+    where
+        F: FnMut(Acc, usize) -> ControlFlow<Break, Acc>
+    {
         let array = self.as_array().as_ref();
-        bit_utils::traverse_array_one_bits(array, f)
+        bit_utils::try_fold_array_one_bits(array, init, f)
     }
 
     #[inline]
@@ -96,7 +102,7 @@ pub trait BitBlock
     where
         F: FnMut(usize)
     {
-        let _ = self.traverse_bits(move |i| -> ControlFlow<()> {
+        let _ = self.try_for_each_bit(move |i| -> ControlFlow<()> {
             f(i);
             ControlFlow::Continue(())
         });
@@ -168,12 +174,12 @@ impl BitBlock for u64{
     }
 
     #[inline]
-    fn traverse_bits<F, B>(&self, f: F) -> ControlFlow<B>
+    fn try_fold_bits<F, Acc, Break>(&self, init: Acc, f: F) -> ControlFlow<Break, Acc>
     where
-        F: FnMut(usize) -> ControlFlow<B>
+        F: FnMut(Acc, usize) -> ControlFlow<Break, Acc>
     {
-        bit_utils::traverse_one_bits(*self, f)
-    }
+        bit_utils::try_fold_one_bits(*self, init, f)
+    }    
 
     type BitsIter = PrimitiveBitQueue<u64>;
     #[inline]

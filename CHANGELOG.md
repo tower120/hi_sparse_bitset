@@ -1,12 +1,26 @@
 # Changelog
 
-## 0.10.2
+## 0.11.0
+
+Iterators `count` + `fold` specializations and improvements.
+
 ### Optimization
 - `DataBlockIter::count` specialization, that like `DataBlock::len()` use hardware bit counting.
 - `DataBlockIter::fold` specialization instead of `for_each` for better method coverage.
+- `BlockIter::fold` specialization instead of `for_each` for better method coverage.
+- `IndexIter::fold` specialization instead of `for_each` for better method coverage.
 
 ### Added
 - `DataBlockIter::traverse_fold`.
+- `BlockIter::traverse_fold`.
+- `IndexIter::traverse_fold`.
+
+### Removed
+- `DataBlock::for_each`. [Rationale]: If you don't need every bit of speed possible - you'll use standard iterator `DataBlockIter::for_each`,
+  otherwise - you can tolerate - `DataBlock::traverse` interface.
+
+### Changed
+- `BitBlock` interafce changed. [Rationale]: It is highly unlikely you ever touched it.
 
 ## 0.10.1
 Big Endian support.

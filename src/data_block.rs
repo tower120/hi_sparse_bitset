@@ -41,26 +41,23 @@ impl<Block: BitBlock> DataBlock<Block>{
     pub fn into_parts(self) -> (usize, Block) {
         (self.start_index, self.bit_block)
     } 
+
+    /// traverse approx. 15% faster then iterator
+    #[inline]
+    pub fn traverse_fold<F, Acc, Break>(&self, init: Acc, mut f: F) -> ControlFlow<Break, Acc>
+    where
+        F: FnMut(Acc, usize) -> ControlFlow<Break, Acc>
+    {
+        self.bit_block.try_fold_bits(init, |acc, index| f(acc, self.start_index + index))
+    }
     
-    // TODO: remove
     /// traverse approx. 15% faster then iterator
     #[inline]
     pub fn traverse<F, B>(&self, mut f: F) -> ControlFlow<B>
     where
         F: FnMut(usize) -> ControlFlow<B>
     {
-        self.bit_block.traverse_bits(|index| f(self.start_index + index))
-    }
-    
-    #[inline]
-    pub fn for_each<F>(&self, mut f: F)
-    where
-        F: FnMut(usize)
-    {
-        let _ = self.traverse(move |index| -> ControlFlow<()> {
-            f(index);
-            ControlFlow::Continue(())
-        });
+        self.traverse_fold((), |_, i| f(i))
     }
 
     #[inline]
@@ -119,7 +116,7 @@ impl<Block: BitBlock> DataBlockIter<Block>{
     where
         F: FnMut(usize) -> ControlFlow<B>
     {
-        self.bit_block_iter.traverse(|index| f(self.start_index + index))
+        self.traverse_fold((), |_, i| f(i))
     }    
 
     /// Stable version of [try_fold].

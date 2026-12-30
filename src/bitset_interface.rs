@@ -357,7 +357,7 @@ where
     let mut right_level1_blocks = MaybeUninit::new(Default::default());
 
     use ControlFlow::*;
-    let is_eq = level0_mask.traverse_bits(|level0_index|{
+    let is_eq = level0_mask.try_for_each_bit(|level0_index|{
         let (left_level1_mask, left_valid) = unsafe {
             left_level1_blocks.assume_init_drop();
             left.init_level1_block_data(&mut left_cache_data, &mut left_level1_blocks, level0_index)
@@ -385,7 +385,7 @@ where
                     left_level1_mask | right_level1_mask
                 };
 
-            level1_mask.traverse_bits(|level1_index|{
+            level1_mask.try_for_each_bit(|level1_index|{
                 let left_data = unsafe {
                     L::data_mask_from_block_data(left_level1_blocks.assume_init_ref(), level1_index)
                 };
@@ -408,7 +408,7 @@ where
                 }
             }
 
-            left_level1_mask.traverse_bits(|level1_index|{
+            left_level1_mask.try_for_each_bit(|level1_index|{
                 let left_data = unsafe{
                     L::data_mask_from_block_data(left_level1_blocks.assume_init_ref(), level1_index)
                 };
@@ -427,7 +427,7 @@ where
                 }
             }
 
-            right_level1_mask.traverse_bits(|level1_index|{
+            right_level1_mask.try_for_each_bit(|level1_index|{
                 let right_data = unsafe{
                     R::data_mask_from_block_data(right_level1_blocks.assume_init_ref(), level1_index)
                 };
