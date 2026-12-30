@@ -39,7 +39,7 @@ impl<Conf: Config> BitSet<Conf> {
     where
         F: FnMut(&Lvl1Mask<Conf>) -> ControlFlow<B>
     {
-        self.level0.mask().traverse_bits(|i| -> ControlFlow<B> {
+        self.level0.mask().try_for_each_bit(|i| -> ControlFlow<B> {
             let lvl1_block_index = unsafe{ self.level0.get_or_zero(i).as_usize() };
             let lvl1_block = unsafe{ self.level1.blocks().get_unchecked(lvl1_block_index) };
             f(lvl1_block.mask())

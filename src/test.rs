@@ -173,7 +173,7 @@ fn fuzzy_test(){
 
             // block traverse contains
             hi_set.block_iter().for_each(|block|{
-                block.for_each(|index|{
+                block.iter().for_each(|index|{
                     assert!(hash_set.contains(&index));
                 })
             });
@@ -468,7 +468,7 @@ where
                     blocks_to_consume -= 1;
 
                     if let Some(block) = intersection.next(){
-                        block.for_each(
+                        block.iter().for_each(
                             |index|{
                                 assert!(hashsets_intersection.contains(&index));
                                 // We cannot guarantee that index will
@@ -542,7 +542,7 @@ where
             {
                 let mut indices2 = Vec::new();
                 for block in reduce(hiset_op, hi_sets.iter()).unwrap().block_iter(){
-                    block.for_each(
+                    block.iter().for_each(
                         |index| indices2.push(index)
                     );
                 }
@@ -567,7 +567,7 @@ where
                 {
                     let mut indices2 = Vec::new();
                     for block in op.block_iter(){
-                        block.for_each(
+                        block.iter().for_each(
                             |index| indices2.push(index)
                         );
                     }
@@ -613,7 +613,7 @@ where
                 .into_block_iter()
                 .move_to(block_cursor);
             for block in intersection{
-                block.for_each(
+                block.iter().for_each(
                     |index|{ initial_hashsets_intersection_for_blocks.remove(&index); }
                 );
             }
@@ -680,7 +680,7 @@ fn one_intersection_test(){
 
     let mut intersection = Vec::new();
     for block in iter{
-        block.for_each(
+        block.iter().for_each(
             |index| intersection.push(index)
         );
     }
@@ -721,7 +721,7 @@ fn regression_test1() {
             .into_block_iter()
             .move_to(BlockCursor::default());
         for block in iter{
-            block.for_each(
+            block.iter().for_each(
                 |index| indices2.push(index)
             );
         }

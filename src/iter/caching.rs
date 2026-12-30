@@ -218,9 +218,20 @@ where
     ///
     /// [try_for_each]: core::iter::Iterator::try_for_each
     #[inline]
-    pub fn traverse<F, B>(mut self, mut f: F) -> ControlFlow<B>
+    pub fn traverse<F, B>(self, mut f: F) -> ControlFlow<B>
     where
         F: FnMut(DataBlock<<T::Conf as Config>::DataBitBlock>) -> ControlFlow<B>
+    {
+        self.traverse_fold((), move |_, i| f(i))
+    }
+ 
+    /// Stable [try_fold] version.
+    ///
+    /// [try_fold]: core::iter::Iterator::try_fold
+    #[inline]
+    pub fn traverse_fold<F, Acc, Break>(mut self, mut init: Acc, mut f: F) -> ControlFlow<Break, Acc>
+    where
+        F: FnMut(Acc, DataBlock<<T::Conf as Config>::DataBitBlock>) -> ControlFlow<Break, Acc>
     {
         // Self have Drop - hence we can't move out values from it.
         // We need level0_iter and level1_iter - we'll ptr::read them instead.
@@ -228,29 +239,34 @@ where
         // See https://github.com/Jules-Bertholet/rfcs/blob/manuallydrop-deref-move/text/3466-manuallydrop-deref-move.md#rationale-and-alternatives
 
         // compiler SHOULD be able to detect and opt-out this branch away for
-        // traverse() after new() call.
+        // traverse_fold() after new() call.
         if self.level0_index != usize::MAX{
             let level0_index = self.level0_index;
 
             let level1_iter = unsafe{ core::ptr::read(&self.level1_iter) };
-            let ctrl = level1_iter.traverse(
-                |level1_index| level1_mask_traverse_fn::<T, _, _>(
-                    level0_index, level1_index, &self.level1_block_data, |b| f(b)
+            let ctrl = level1_iter.traverse_fold(
+                init,
+                |acc0, level1_index| level1_mask_traverse_fold_fn::<T, _, _, _>(
+                    level0_index, level1_index, &self.level1_block_data, acc0, 
+                    |acc1, b| f(acc1, b)
                 )
             );
-            if let Some(e) = ctrl.break_value() {
-                return ControlFlow::Break(e);
-            }
+            init = match ctrl{
+                ControlFlow::Continue(acc) => acc,
+                ControlFlow::Break(e) => return ControlFlow::Break(e),
+            };
         }
 
         let level0_iter = unsafe{ core::ptr::read(&self.level0_iter) };
-        level0_iter.traverse(
-            |level0_index| level0_mask_traverse_fn(
+        level0_iter.traverse_fold(
+            init,
+            |acc0, level0_index| level0_mask_traverse_fold_fn(
                 &self.virtual_set,
                 level0_index,
                 &mut self.state,
                 &mut self.level1_block_data,
-                |b| f(b)
+                acc0,
+                |acc1, b| f(acc1, b)
             )
         )
     }
@@ -305,14 +321,18 @@ where
     }
 
     #[inline]
-    fn for_each<F>(self, mut f: F)
+    fn fold<B, F>(self, init: B, mut f: F) -> B
     where
-        F: FnMut(Self::Item)
+        F: FnMut(B, Self::Item) -> B,
     {
-        let _ = self.traverse(|block| -> ControlFlow<()> {
-            f(block);
-            ControlFlow::Continue(())
-        });
+        let res = self.traverse_fold(init, move |acc, block| -> ControlFlow<(), B> {
+                ControlFlow::Continue(f(acc, block))
+            }            
+        );
+        unsafe{
+            // We NEVER fail.
+            res.continue_value().unwrap_unchecked()
+        }
     }
 }
 
@@ -443,45 +463,57 @@ where
     ///
     /// [try_for_each]: core::iter::Iterator::try_for_each
     #[inline]
-    pub fn traverse<F, B>(mut self, mut f: F) -> ControlFlow<B>
+    pub fn traverse<F, B>(self, mut f: F) -> ControlFlow<B>
     where
         F: FnMut(usize) -> ControlFlow<B>
     {
-        // See BlockIter::traverse comments.
+        self.traverse_fold((), move |_, i| f(i))
+    }
+
+    #[inline]
+    pub fn traverse_fold<F, Acc, Break>(mut self, mut init: Acc, mut f: F) -> ControlFlow<Break, Acc>
+    where
+        F: FnMut(Acc, usize) -> ControlFlow<Break, Acc>
+    {
+        // See BlockIter::traverse_fold comments.
 
         if self.block_iter.level0_index != usize::MAX{
             let level0_index = self.block_iter.level0_index;
 
             // 1. traverse data block
-            let ctrl = self.data_block_iter.traverse(|i| f(i));
-            if let Some(e) = ctrl.break_value() {
-                return ControlFlow::Break(e);
-            }
+            let ctrl = self.data_block_iter.traverse_fold(init, |acc, i| f(acc, i));
+            init = match ctrl {
+                ControlFlow::Continue(acc) => acc,
+                ControlFlow::Break(e) => return ControlFlow::Break(e),
+            };            
 
             // 2. traverse rest of the level1 block
             let level1_iter = unsafe{ core::ptr::read(&self.block_iter.level1_iter) };
-            let ctrl = level1_iter.traverse(
-                |level1_index| level1_mask_traverse_fn::<T, _, _>(
-                    level0_index, level1_index, &self.block_iter.level1_block_data,
-                    |b| b.traverse(|i| f(i))
+            let ctrl = level1_iter.traverse_fold(
+                init, |acc0, level1_index| level1_mask_traverse_fold_fn::<T, _, _, _>(
+                    level0_index, level1_index, &self.block_iter.level1_block_data, acc0,
+                    |acc1, b| b.traverse_fold(acc1, |acc_b, i| f(acc_b, i))
                 )
             );
-            if let Some(e) = ctrl.break_value() {
-                return ControlFlow::Break(e);
-            }
+            init = match ctrl {
+                ControlFlow::Continue(acc) => acc,
+                ControlFlow::Break(e) => return ControlFlow::Break(e),
+            };            
         }
 
         let level0_iter = unsafe{ core::ptr::read(&self.block_iter.level0_iter) };
-        level0_iter.traverse(
-            |level0_index| level0_mask_traverse_fn(
+        level0_iter.traverse_fold(
+            init,
+            |acc0, level0_index| level0_mask_traverse_fold_fn(
                 &self.block_iter.virtual_set,
                 level0_index,
                 &mut self.block_iter.state,
                 &mut self.block_iter.level1_block_data,
-                |b| b.traverse(|i| f(i))
+                acc0,
+                |acc1, b| b.traverse_fold(acc1, |acc_b, i| f(acc_b, i))
             )
         )
-    }
+    }    
 }
 
 impl<T> Iterator for IndexIter<T>
@@ -507,28 +539,60 @@ where
     }
 
     #[inline]
-    fn for_each<F>(self, mut f: F)
+    fn fold<B, F>(self, init: B, mut f: F) -> B
     where
-        F: FnMut(Self::Item)
+        F: FnMut(B, Self::Item) -> B,
     {
-        let _ = self.traverse(|index| -> ControlFlow<()> {
-            f(index);
-            ControlFlow::Continue(())
-        });
-    }
+        let res = self.traverse_fold(init, move |acc, index| -> ControlFlow<(), B> {
+                ControlFlow::Continue(f(acc, index))
+            }            
+        );
+        unsafe{
+            // We NEVER fail.
+            res.continue_value().unwrap_unchecked()
+        }
+    }    
 }
 
+#[inline]
+fn level0_mask_traverse_fold_fn<S, F, Acc, Break>(
+    set: &S,
+    level0_index: usize,
+    state: &mut S::IterState,
+    level1_blocks: &mut MaybeUninit<S::Level1BlockData>,
+    init: Acc,
+    mut f: F
+) -> ControlFlow<Break, Acc>
+where
+    S: LevelMasksIterExt,
+    F: FnMut(Acc, DataBlock<<S::Conf as Config>::DataBitBlock>) -> ControlFlow<Break, Acc>
+{
+    let level1_mask = unsafe{
+        level1_blocks.assume_init_drop();
+        let (level1_mask, _) =
+            set.init_level1_block_data(state, level1_blocks, level0_index);
+        level1_mask
+    };
+
+    level1_mask.try_fold_bits(init, |acc0, level1_index|{
+        level1_mask_traverse_fold_fn::<S, _, Acc, Break>(
+            level0_index, level1_index, level1_blocks,
+            acc0, |acc1, b| f(acc1, b)
+        )
+    })
+}
 
 #[inline]
-fn level1_mask_traverse_fn<S, F, B>(
+fn level1_mask_traverse_fold_fn<S, F, Acc, Break>(
     level0_index: usize,
     level1_index: usize,
     level1_block_data: &MaybeUninit<S::Level1BlockData>,
+    init: Acc,
     mut f: F
-) -> ControlFlow<B>
+) -> ControlFlow<Break, Acc>
 where
     S: LevelMasksIterExt,
-    F: FnMut(DataBlock<<S::Conf as Config>::DataBitBlock>) -> ControlFlow<B>
+    F: FnMut(Acc, DataBlock<<S::Conf as Config>::DataBitBlock>) -> ControlFlow<Break, Acc>
 {
     let data_mask = unsafe {
         S::data_mask_from_block_data(level1_block_data.assume_init_ref(), level1_index)
@@ -539,29 +603,5 @@ where
             level0_index, level1_index
         );
 
-    f(DataBlock{ start_index: block_start_index, bit_block: data_mask })
-}
-
-#[inline]
-fn level0_mask_traverse_fn<S, F, B>(
-    set: &S,
-    level0_index: usize,
-    state: &mut S::IterState,
-    level1_blocks: &mut MaybeUninit<S::Level1BlockData>,
-    mut f: F
-) -> ControlFlow<B>
-where
-    S: LevelMasksIterExt,
-    F: FnMut(DataBlock<<S::Conf as Config>::DataBitBlock>) -> ControlFlow<B>
-{
-    let level1_mask = unsafe{
-        level1_blocks.assume_init_drop();
-        let (level1_mask, _) =
-            set.init_level1_block_data(state, level1_blocks, level0_index);
-        level1_mask
-    };
-
-    level1_mask.traverse_bits(|level1_index|{
-        level1_mask_traverse_fn::<S, _, B>(level0_index, level1_index, level1_blocks, |b| f(b))
-    })
+    f(init, DataBlock{ start_index: block_start_index, bit_block: data_mask })
 }

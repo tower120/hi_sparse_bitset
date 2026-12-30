@@ -58,9 +58,18 @@ pub trait BitQueue: Iterator<Item = usize> + Clone {
     /// Current index. Equals len - if iteration finished.
     fn current(&self) -> usize;
 
-    fn traverse<F, B>(self, f: F) -> ControlFlow<B>
+    #[inline]
+    fn traverse<F, B>(self, mut f: F) -> ControlFlow<B>
     where
-        F: FnMut(usize) -> ControlFlow<B>;
+        F: FnMut(usize) -> ControlFlow<B>
+    {
+        self.traverse_fold((), |_, i| f(i))
+    }
+
+    fn traverse_fold<F, Acc, Break>(self, init: Acc, f: F) 
+        -> ControlFlow<Break, Acc>
+    where
+        F: FnMut(Acc, usize) -> ControlFlow<Break, Acc>;
     
 /*    // TODO: remove ?
     fn is_empty(&self) -> bool;*/
@@ -115,16 +124,17 @@ where
     }
 
     #[inline]
-    fn traverse<F, B>(self, f: F) -> ControlFlow<B> 
+    fn traverse_fold<F, Acc, Break>(self, init: Acc, f: F) 
+        -> ControlFlow<Break, Acc>
     where
-        F: FnMut(usize) -> ControlFlow<B> 
+        F: FnMut(Acc, usize) -> ControlFlow<Break, Acc>
     {
         let block: P = unsafe{
             mem::transmute_copy(&self.bit_block_iter)
         };
-        bit_utils::traverse_one_bits(block, f)
+        bit_utils::try_fold_one_bits(block, init, f)
     }
-
+    
     /*fn is_empty(&self) -> bool {
         is_empty(&self.bit_block_iter)
     }*/
@@ -268,13 +278,15 @@ where
         let active_block_iter = &self.bit_block_iters[0];
         self.bit_block_index * size_of::<P>() * 8 + trailing_zeroes(active_block_iter)
     }
-
+    
     #[inline]
-    fn traverse<F, B>(mut self, mut f: F) -> ControlFlow<B>
+    fn traverse_fold<F, Acc, Break>(mut self, init: Acc, mut f: F) 
+        -> ControlFlow<Break, Acc>
     where
-        F: FnMut(usize) -> ControlFlow<B>
+        F: FnMut(Acc, usize) -> ControlFlow<Break, Acc> 
     {
-        // This is faster, then iterating active value, then the rest ones
+        // It is faster to iterate all in one go, in compare to
+        // "iterating active value, then the rest ones".
         unsafe{
             // copy active back to its place.
             // compiler should optimize away this for newly constructed BitQueue.
@@ -286,11 +298,10 @@ where
                 N - self.bit_block_index
             );
             
-            let start_index = self.bit_block_index*size_of::<P>()*8;
-            bit_utils::traverse_array_one_bits( slice, |i|f(start_index + i))
+            let start_index = self.bit_block_index*size_of::<P>() * 8;
+            bit_utils::try_fold_array_one_bits( slice, init, |acc, i| f(acc, start_index + i))
         }
     }
-
 
 /*    #[inline]
     fn is_empty(&self) -> bool {
